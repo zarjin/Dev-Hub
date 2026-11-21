@@ -16,7 +16,7 @@ export const userRegister = async (req: Request, res: Response) => {
     if (!username || !email || !password) {
       return res
         .status(StatusCodes.BAD_REQUEST)
-        .json({ message: getReasonPhrase(status) });
+        .json({ message: getReasonPhrase(StatusCodes.BAD_REQUEST) });
     }
 
     const existingUser = await prisma.user.findUnique({
@@ -28,24 +28,33 @@ export const userRegister = async (req: Request, res: Response) => {
     if (existingUser) {
       return res
         .status(StatusCodes.UNPROCESSABLE_ENTITY)
-        .json({ message: getReasonPhrase(status) });
+        .json({ message: getReasonPhrase(StatusCodes.UNPROCESSABLE_ENTITY) });
     }
 
     const hash = await hashPassword(password);
 
-    const user = prisma.user.create({
+    const user = await prisma.user.create({
       data: {
         username,
         email,
         password: hash,
       },
+      select: {
+        id: true,
+        username: true,
+        email: true,
+        role: true,
+        createdAt: true,
+        updatedAt: true,
+      },
     });
+
     return res.status(StatusCodes.CREATED).json(user);
   } catch (error) {
     console.error(error);
     return res
       .status(StatusCodes.INTERNAL_SERVER_ERROR)
-      .json({ message: getReasonPhrase(status) });
+      .json({ message: getReasonPhrase(StatusCodes.INTERNAL_SERVER_ERROR) });
   }
 };
 
@@ -56,7 +65,7 @@ export const userLogin = async (req: Request, res: Response) => {
     if (!email || !password) {
       return res
         .status(StatusCodes.BAD_REQUEST)
-        .json({ message: getReasonPhrase(status) });
+        .json({ message: getReasonPhrase(StatusCodes.BAD_REQUEST) });
     }
     const existingUser = await prisma.user.findUnique({
       where: {
@@ -67,7 +76,7 @@ export const userLogin = async (req: Request, res: Response) => {
     if (!existingUser) {
       return res
         .status(StatusCodes.NOT_FOUND)
-        .json({ message: getReasonPhrase(status) });
+        .json({ message: getReasonPhrase(StatusCodes.NOT_FOUND) });
     }
 
     const verify = await verifyPassword(existingUser.password, password);
@@ -75,7 +84,7 @@ export const userLogin = async (req: Request, res: Response) => {
     if (!verify) {
       return res
         .status(StatusCodes.BAD_REQUEST)
-        .json({ message: getReasonPhrase(status) });
+        .json({ message: getReasonPhrase(StatusCodes.BAD_REQUEST) });
     }
 
     const payload: TokenPayload = {
@@ -89,10 +98,10 @@ export const userLogin = async (req: Request, res: Response) => {
 
     res.cookie("refreshToken", refreshToken, {
       httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
+      secure: false,
       sameSite: "lax",
       maxAge: 7 * 24 * 60 * 60 * 1000,
-      path: "/api/v1/auth",
+      path: "/auth/api/v1",
     });
 
     return res.status(StatusCodes.OK).json({ user: existingUser, accessToken });
@@ -100,7 +109,7 @@ export const userLogin = async (req: Request, res: Response) => {
     console.error(error);
     return res
       .status(StatusCodes.INTERNAL_SERVER_ERROR)
-      .json({ message: getReasonPhrase(status) });
+      .json({ message: getReasonPhrase(StatusCodes.INTERNAL_SERVER_ERROR) });
   }
 };
 
@@ -116,7 +125,7 @@ export const userLogout = async (req: Request, res: Response) => {
     console.error(error);
     return res
       .status(StatusCodes.INTERNAL_SERVER_ERROR)
-      .json({ message: getReasonPhrase(status) });
+      .json({ message: getReasonPhrase(StatusCodes.INTERNAL_SERVER_ERROR) });
   }
 };
 
@@ -126,7 +135,7 @@ export const generateNewAccessToken = async (req: Request, res: Response) => {
     if (!refreshToken) {
       return res
         .status(StatusCodes.UNAUTHORIZED)
-        .json({ message: getReasonPhrase(status) });
+        .json({ message: getReasonPhrase(StatusCodes.UNAUTHORIZED) });
     }
     const decoded = verifyRefreshToken(refreshToken) as TokenPayload;
 
@@ -136,7 +145,7 @@ export const generateNewAccessToken = async (req: Request, res: Response) => {
     console.error(error);
     return res
       .status(StatusCodes.INTERNAL_SERVER_ERROR)
-      .json({ message: getReasonPhrase(status) });
+      .json({ message: getReasonPhrase(StatusCodes.INTERNAL_SERVER_ERROR) });
   }
 };
 
@@ -148,13 +157,13 @@ export const checkAuthStatus = (req: Request, res: Response) => {
       return res
 
         .status(StatusCodes.UNAUTHORIZED)
-        .json({ message: getReasonPhrase(status) });
+        .json({ message: getReasonPhrase(StatusCodes.UNAUTHORIZED) });
     }
     return res.status(StatusCodes.OK).json({ authenticated: true });
   } catch (error) {
     console.error(error);
     return res
       .status(StatusCodes.INTERNAL_SERVER_ERROR)
-      .json({ message: getReasonPhrase(status) });
+      .json({ message: getReasonPhrase(StatusCodes.INTERNAL_SERVER_ERROR) });
   }
 };

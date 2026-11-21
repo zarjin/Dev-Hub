@@ -7,8 +7,8 @@ export const hashPassword = async (password: string): Promise<string> => {
 };
 
 export const verifyPassword = async (
-  password: string,
   hash: string,
+  password: string,
 ): Promise<boolean> => {
   const comparedPassword = await argon.verify(hash, password);
   return comparedPassword;
