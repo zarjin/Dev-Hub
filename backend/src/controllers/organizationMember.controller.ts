@@ -1,10 +1,14 @@
 import type { Request, Response } from "express";
 import { prisma } from "../config/db";
 import { StatusCodes, getReasonPhrase } from "http-status-codes";
-
-export const addMemberToOrganization = async (req: Request, res: Response) => {
+import { AuthenticatedRequest } from "../middlewares/authorization.middleware";
+export const addMemberToOrganization = async (
+  req: AuthenticatedRequest,
+  res: Response,
+) => {
   try {
-    const { organizationId, userId } = req.body;
+    const { organizationId } = req.body;
+    const userId = req.user?.id;
     const organizationMember = await prisma.organizationMember.create({
       data: {
         organizationId,
@@ -19,7 +23,10 @@ export const addMemberToOrganization = async (req: Request, res: Response) => {
   }
 };
 
-export const getMembersOfOrganization = async (req: Request, res: Response) => {
+export const getMembersOfOrganization = async (
+  req: AuthenticatedRequest,
+  res: Response,
+) => {
   try {
     const { organizationId } = req.params;
     const members = await prisma.organizationMember.findMany({
@@ -41,11 +48,12 @@ export const getMembersOfOrganization = async (req: Request, res: Response) => {
 };
 
 export const removeMemberFromOrganization = async (
-  req: Request,
+  req: AuthenticatedRequest,
   res: Response,
 ) => {
   try {
-    const { organizationId, userId } = req.body;
+    const { organizationId } = req.body;
+    const userId = req.user?.id;
     const organizationMember = await prisma.organizationMember.delete({
       where: {
         userId_organizationId: {

@@ -3,7 +3,7 @@ import { StatusCodes, getReasonPhrase } from "http-status-codes";
 import { verifyAccessToken } from "../utils/jwt";
 import { TokenPayload } from "../utils/jwt";
 
-interface AuthenticatedRequest extends Request {
+export interface AuthenticatedRequest extends Request {
   user: TokenPayload;
 }
 
