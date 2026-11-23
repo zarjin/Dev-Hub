@@ -2,6 +2,7 @@ import type { Request, Response } from "express";
 import { prisma } from "../config/db";
 import { StatusCodes, getReasonPhrase } from "http-status-codes";
 import { AuthenticatedRequest } from "../middlewares/authorization.middleware";
+
 export const addMemberToOrganization = async (
   req: AuthenticatedRequest,
   res: Response,

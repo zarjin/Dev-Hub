@@ -8,6 +8,7 @@ import rateLimit from "express-rate-limit";
 import cookieParser from "cookie-parser";
 
 import authRoute from "./routes/auth.routes";
+import organizationRouter from "./routes/organization.routes";
 
 dotenv.config();
 
@@ -68,6 +69,7 @@ app.get("/", (_req, res) => {
 
 // Auth Routes
 app.use("/auth/api/v1", authRoute);
+app.use("/organization/api/v1", organizationRouter);
 
 // 404 Handler
 app.use((_req, res) => {
