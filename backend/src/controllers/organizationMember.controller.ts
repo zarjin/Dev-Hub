@@ -9,7 +9,7 @@ export const addMemberToOrganization = async (
 ) => {
   try {
     const { organizationId } = req.body;
-    const userId = req.user?.id;
+    const userId = req.user?.id as string;
     const organizationMember = await prisma.organizationMember.create({
       data: {
         organizationId,

@@ -9,6 +9,7 @@ import cookieParser from "cookie-parser";
 
 import authRoute from "./routes/auth.routes";
 import organizationRouter from "./routes/organization.routes";
+import teamRouter from "./routes/team.routes";
 
 dotenv.config();
 
@@ -70,6 +71,7 @@ app.get("/", (_req, res) => {
 // Auth Routes
 app.use("/auth/api/v1", authRoute);
 app.use("/organization/api/v1", organizationRouter);
+app.use("/team/api/v1", teamRouter);
 
 // 404 Handler
 app.use((_req, res) => {
