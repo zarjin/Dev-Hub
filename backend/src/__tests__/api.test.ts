@@ -893,9 +893,11 @@ describe("Dev-Hub Backend API & Security", () => {
     expect(acceptRevoked.status).toBe(400);
   });
 
-  it("enforces team & task routes, membership checks, nullable dueDate, and cross-tenant protection", async () => {
+  it("enforces team & task routes, role-based task permissions, nullable dueDate, and cross-tenant protection", async () => {
     const owner = await registerAndLogin("towner", "towner@example.com");
+    const leader = await registerAndLogin("tleader", "tleader@example.com");
     const dev = await registerAndLogin("tdev", "tdev@example.com");
+    const otherMember = await registerAndLogin("tother", "tother@example.com");
     const outsider = await registerAndLogin("tout", "tout@example.com");
 
     const orgRes = await request(app)
@@ -907,7 +909,17 @@ describe("Dev-Hub Backend API & Security", () => {
     await request(app)
       .post(`/organization/api/v1/${orgId}/members`)
       .set("Authorization", `Bearer ${owner.token}`)
+      .send({ userId: leader.user.id, role: "MEMBER" });
+
+    await request(app)
+      .post(`/organization/api/v1/${orgId}/members`)
+      .set("Authorization", `Bearer ${owner.token}`)
       .send({ userId: dev.user.id, role: "MEMBER" });
+
+    await request(app)
+      .post(`/organization/api/v1/${orgId}/members`)
+      .set("Authorization", `Bearer ${owner.token}`)
+      .send({ userId: otherMember.user.id, role: "MEMBER" });
 
     // Regular member cannot create a team; owner can
     const devCreateTeam = await request(app)
@@ -930,24 +942,43 @@ describe("Dev-Hub Backend API & Security", () => {
       .send({ teamId, userId: outsider.user.id });
     expect(addOutsiderToTeam.status).toBe(400);
 
-    // Owner adds dev to team
+    // Owner adds leader (LEADER), dev (MEMBER), and otherMember (MEMBER) to team
+    const addLeaderToTeam = await request(app)
+      .post("/team/api/v1/members")
+      .set("Authorization", `Bearer ${owner.token}`)
+      .send({ teamId, userId: leader.user.id, role: "LEADER" });
+    expect(addLeaderToTeam.status).toBe(201);
+
     const addDevToTeam = await request(app)
       .post("/team/api/v1/members")
       .set("Authorization", `Bearer ${owner.token}`)
-      .send({ teamId, userId: dev.user.id });
+      .send({ teamId, userId: dev.user.id, role: "MEMBER" });
     expect(addDevToTeam.status).toBe(201);
     expect(addDevToTeam.body.user.password).toBeUndefined();
 
-    // Dev creates a task assigned to themselves, outsider cannot
+    const addOtherToTeam = await request(app)
+      .post("/team/api/v1/members")
+      .set("Authorization", `Bearer ${owner.token}`)
+      .send({ teamId, userId: otherMember.user.id, role: "MEMBER" });
+    expect(addOtherToTeam.status).toBe(201);
+
+    // Outsider and regular team MEMBER cannot create tasks
     const outsiderCreateTask = await request(app)
       .post("/task/api/v1")
       .set("Authorization", `Bearer ${outsider.token}`)
       .send({ title: "Sneaky task", teamId });
     expect(outsiderCreateTask.status).toBe(403);
 
-    const taskRes = await request(app)
+    const memberCreateTask = await request(app)
       .post("/task/api/v1")
       .set("Authorization", `Bearer ${dev.token}`)
+      .send({ title: "Unauthorized member task", teamId });
+    expect(memberCreateTask.status).toBe(403);
+
+    // Team LEADER can create a task assigned to dev
+    const taskRes = await request(app)
+      .post("/task/api/v1")
+      .set("Authorization", `Bearer ${leader.token}`)
       .send({
         title: "Build task routes",
         priority: "HIGH",
@@ -959,28 +990,70 @@ describe("Dev-Hub Backend API & Security", () => {
     expect(taskRes.body.assignee.password).toBeUndefined();
     const taskId = taskRes.body.id;
 
-    // Cannot assign task to outsider
-    const assignOutsider = await request(app)
+    // Regular team MEMBER cannot edit task details or change priority
+    const memberEditTitle = await request(app)
       .patch(`/task/api/v1/${taskId}`)
       .set("Authorization", `Bearer ${dev.token}`)
+      .send({ title: "Hijacked title" });
+    expect(memberEditTitle.status).toBe(403);
+
+    const memberChangePriority = await request(app)
+      .patch(`/task/api/v1/${taskId}`)
+      .set("Authorization", `Bearer ${dev.token}`)
+      .send({ priority: "URGENT" });
+    expect(memberChangePriority.status).toBe(403);
+
+    // Cannot assign task to outsider (as leader)
+    const assignOutsider = await request(app)
+      .patch(`/task/api/v1/${taskId}`)
+      .set("Authorization", `Bearer ${leader.token}`)
       .send({ assigneeId: outsider.user.id });
     expect(assignOutsider.status).toBe(400);
 
-    // Clearing dueDate with null preserves null (does not coerce to 1970-01-01)
+    // Team LEADER clearing dueDate with null preserves null (does not coerce to 1970-01-01)
     const clearDueDate = await request(app)
       .patch(`/task/api/v1/${taskId}`)
-      .set("Authorization", `Bearer ${dev.token}`)
-      .send({ dueDate: null });
+      .set("Authorization", `Bearer ${leader.token}`)
+      .send({ dueDate: null, priority: "URGENT" });
     expect(clearDueDate.status).toBe(200);
     expect(clearDueDate.body.dueDate).toBeNull();
+    expect(clearDueDate.body.priority).toBe("URGENT");
 
-    // Patch status
+    // Non-assigned team MEMBER cannot change task status via /status or PATCH /:id
+    const otherMemberStatus = await request(app)
+      .patch(`/task/api/v1/${taskId}/status`)
+      .set("Authorization", `Bearer ${otherMember.token}`)
+      .send({ status: "IN_PROGRESS" });
+    expect(otherMemberStatus.status).toBe(403);
+
+    const otherMemberPatchStatus = await request(app)
+      .patch(`/task/api/v1/${taskId}`)
+      .set("Authorization", `Bearer ${otherMember.token}`)
+      .send({ status: "IN_PROGRESS" });
+    expect(otherMemberPatchStatus.status).toBe(403);
+
+    // Assigned team MEMBER (dev) can change status via /status and status-only PATCH
     const patchStatus = await request(app)
       .patch(`/task/api/v1/${taskId}/status`)
       .set("Authorization", `Bearer ${dev.token}`)
       .send({ status: "IN_REVIEW" });
     expect(patchStatus.status).toBe(200);
     expect(patchStatus.body.status).toBe("IN_REVIEW");
+
+    const statusOnlyPatch = await request(app)
+      .patch(`/task/api/v1/${taskId}`)
+      .set("Authorization", `Bearer ${dev.token}`)
+      .send({ status: "DONE" });
+    expect(statusOnlyPatch.status).toBe(200);
+    expect(statusOnlyPatch.body.status).toBe("DONE");
+
+    // Team LEADER can also change status
+    const leaderStatusPatch = await request(app)
+      .patch(`/task/api/v1/${taskId}/status`)
+      .set("Authorization", `Bearer ${leader.token}`)
+      .send({ status: "IN_PROGRESS" });
+    expect(leaderStatusPatch.status).toBe(200);
+    expect(leaderStatusPatch.body.status).toBe("IN_PROGRESS");
 
     // Get my tasks & team tasks
     const myTasks = await request(app)

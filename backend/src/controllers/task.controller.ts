@@ -7,6 +7,7 @@ import {
   getAuthUser,
   getSingleParam,
   handleControllerError,
+  isOrgAdminOrOwner,
   requireTeamAccess,
   safeUserSelect,
 } from "../utils/permissions";
@@ -25,6 +26,13 @@ const taskFilterQuerySchema = z.object({
   priority: z.enum(["LOW", "MEDIUM", "HIGH", "URGENT"]).optional(),
   assigneeId: z.string().trim().min(1).optional(),
 });
+
+const hasTaskManagementRole = (access: {
+  orgMembership: { role: "OWNER" | "ADMIN" | "MEMBER" };
+  teamMembership: { role: "LEADER" | "MEMBER" } | null;
+}) =>
+  isOrgAdminOrOwner(access.orgMembership.role) ||
+  access.teamMembership?.role === "LEADER";
 
 const ensureAssigneeInOrganization = async (
   res: Response,
@@ -62,7 +70,9 @@ export const createTask = async (req: Request, res: Response) => {
     const { title, description, status, priority, teamId, assigneeId, dueDate } =
       req.body;
 
-    const access = await requireTeamAccess(res, user.id, teamId);
+    const access = await requireTeamAccess(res, user.id, teamId, {
+      requireManagement: true,
+    });
     if (!access) return;
 
     if (assigneeId) {
@@ -288,6 +298,29 @@ export const updateTask = async (req: Request, res: Response) => {
     const { title, description, status, priority, assigneeId, dueDate } =
       req.body;
 
+    const isTaskManager = hasTaskManagementRole(access);
+    const hasRestrictedEdits =
+      title !== undefined ||
+      description !== undefined ||
+      priority !== undefined ||
+      assigneeId !== undefined ||
+      dueDate !== undefined;
+
+    if (!isTaskManager) {
+      if (hasRestrictedEdits) {
+        return res.status(StatusCodes.FORBIDDEN).json({
+          error:
+            "Only team leaders and organization owners or admins can edit tasks or change priority",
+        });
+      }
+      if (status !== undefined && existingTask.assigneeId !== user.id) {
+        return res.status(StatusCodes.FORBIDDEN).json({
+          error:
+            "Only the assigned member, team leaders, or organization owners/admins can change task status",
+        });
+      }
+    }
+
     if (assigneeId !== undefined && assigneeId !== null) {
       const validAssignee = await ensureAssigneeInOrganization(
         res,
@@ -338,6 +371,13 @@ export const updateTaskStatus = async (req: Request, res: Response) => {
 
     const access = await requireTeamAccess(res, user.id, existingTask.teamId);
     if (!access) return;
+
+    if (!hasTaskManagementRole(access) && existingTask.assigneeId !== user.id) {
+      return res.status(StatusCodes.FORBIDDEN).json({
+        error:
+          "Only the assigned member, team leaders, or organization owners/admins can change task status",
+      });
+    }
 
     const { status } = req.body;
     const task = await prisma.task.update({

@@ -18,6 +18,7 @@ const authLimiter = rateLimit({
   limit: 30,
   standardHeaders: "draft-8",
   legacyHeaders: false,
+  skip: () => process.env.NODE_ENV === "test",
   message: {
     success: false,
     message: "Too many authentication attempts. Please try again later.",
