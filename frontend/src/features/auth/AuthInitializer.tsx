@@ -8,6 +8,7 @@ import {
 } from "@/features/auth/authSlice";
 import {
   useLazyCheckAuthQuery,
+  useLazyGetCurrentUserQuery,
   useLazyRefreshTokenQuery,
 } from "@/services/endpoints/devHubApi";
 
@@ -15,6 +16,7 @@ export function AuthInitializer({ children }: { children: ReactNode }) {
   const dispatch = useAppDispatch();
   const status = useAppSelector((state) => state.auth.status);
   const [triggerRefresh] = useLazyRefreshTokenQuery();
+  const [triggerGetMe] = useLazyGetCurrentUserQuery();
   const [triggerCheckAuth] = useLazyCheckAuthQuery();
   const startedRef = useRef(false);
 
@@ -32,24 +34,36 @@ export function AuthInitializer({ children }: { children: ReactNode }) {
         }
         dispatch(setAccessToken(refreshed.accessToken));
 
-        const checkResult = await triggerCheckAuth().unwrap();
-        if (checkResult?.authenticated && checkResult.user) {
+        try {
+          const me = await triggerGetMe().unwrap();
           dispatch(
             setCredentials({
               accessToken: refreshed.accessToken,
-              user: checkResult.user,
+              user: me,
             }),
           );
-        } else {
-          dispatch(clearSession());
+          return;
+        } catch {
+          const checkResult = await triggerCheckAuth().unwrap();
+          if (checkResult?.authenticated && checkResult.user) {
+            dispatch(
+              setCredentials({
+                accessToken: refreshed.accessToken,
+                user: checkResult.user,
+              }),
+            );
+            return;
+          }
         }
+
+        dispatch(clearSession());
       } catch {
         dispatch(clearSession());
       }
     };
 
     void bootstrapSession();
-  }, [dispatch, status, triggerCheckAuth, triggerRefresh]);
+  }, [dispatch, status, triggerCheckAuth, triggerGetMe, triggerRefresh]);
 
   return <>{children}</>;
 }

@@ -30,6 +30,14 @@ export interface SafeUser {
   updatedAt: string;
 }
 
+export interface UserSearchResult {
+  id: string;
+  fullname: string | null;
+  username: string;
+  email: string;
+  role: UserRole;
+}
+
 export interface AuthTokenUser {
   id: string;
   email: string;

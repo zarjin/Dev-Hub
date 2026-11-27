@@ -1,5 +1,12 @@
 import JWT from "jsonwebtoken";
 
+export const getRefreshCookieOptions = () => ({
+  httpOnly: true,
+  secure: process.env.NODE_ENV === "production",
+  sameSite: "lax" as const,
+  path: "/auth/api/v1",
+});
+
 export interface TokenPayload {
   id: string;
   email: string;

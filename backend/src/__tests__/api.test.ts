@@ -100,6 +100,9 @@ const mockPrisma: any = {
   user: {
     findFirst: vi.fn(async ({ where, select }: any) => {
       const found = store.users.find((u) => {
+        if (where?.id?.not && u.id === where.id.not) {
+          return false;
+        }
         if (where?.OR) {
           return where.OR.some(
             (clause: any) =>
@@ -110,6 +113,32 @@ const mockPrisma: any = {
         return true;
       });
       return found ? projectFields(found, select) : null;
+    }),
+    findMany: vi.fn(async ({ where, select, take }: any) => {
+      const list = store.users.filter((u) => {
+        if (where?.OR) {
+          return where.OR.some((clause: any) => {
+            if (clause.username?.contains) {
+              return u.username
+                .toLowerCase()
+                .includes(clause.username.contains.toLowerCase());
+            }
+            if (clause.email?.contains) {
+              return u.email
+                .toLowerCase()
+                .includes(clause.email.contains.toLowerCase());
+            }
+            if (clause.fullname?.contains) {
+              return (u.fullname ?? "")
+                .toLowerCase()
+                .includes(clause.fullname.contains.toLowerCase());
+            }
+            return false;
+          });
+        }
+        return true;
+      });
+      return list.slice(0, take ?? list.length).map((u) => projectFields(u, select));
     }),
     findUnique: vi.fn(async ({ where, select }: any) => {
       const found = store.users.find(
@@ -137,6 +166,27 @@ const mockPrisma: any = {
       };
       store.users.push(user);
       return projectFields(user, select);
+    }),
+    update: vi.fn(async ({ where, data, select }: any) => {
+      const user = store.users.find((u) => u.id === where.id);
+      if (!user) throw Object.assign(new Error("Not found"), { code: "P2025" });
+      if (data.fullname !== undefined) user.fullname = data.fullname;
+      if (data.username !== undefined) user.username = data.username;
+      if (data.email !== undefined) user.email = data.email;
+      if (data.role !== undefined) user.role = data.role;
+      if (data.password !== undefined) user.password = data.password;
+      user.updatedAt = new Date();
+      return projectFields(user, select);
+    }),
+    delete: vi.fn(async ({ where }: any) => {
+      const idx = store.users.findIndex((u) => u.id === where.id);
+      if (idx === -1) throw Object.assign(new Error("Not found"), { code: "P2025" });
+      const [removed] = store.users.splice(idx, 1);
+      store.organizationMembers = store.organizationMembers.filter(
+        (m) => m.userId !== where.id,
+      );
+      store.teamMembers = store.teamMembers.filter((m) => m.userId !== where.id);
+      return removed;
     }),
   },
   organization: {
@@ -218,9 +268,28 @@ const mockPrisma: any = {
         ) ?? null
       );
     }),
-    findMany: vi.fn(async ({ where, include }: any) => {
+    findFirst: vi.fn(async ({ where }: any) => {
+      return (
+        store.organizationMembers.find((m) => {
+          if (where?.userId && m.userId !== where.userId) return false;
+          if (where?.organization?.members?.some?.userId) {
+            const requesterId = where.organization.members.some.userId;
+            return store.organizationMembers.some(
+              (other) =>
+                other.organizationId === m.organizationId &&
+                other.userId === requesterId,
+            );
+          }
+          return true;
+        }) ?? null
+      );
+    }),
+    findMany: vi.fn(async ({ where, include, select }: any) => {
       const list = store.organizationMembers.filter(
-        (m) => !where?.organizationId || m.organizationId === where.organizationId,
+        (m) =>
+          (!where?.organizationId || m.organizationId === where.organizationId) &&
+          (!where?.userId || m.userId === where.userId) &&
+          (!where?.role || m.role === where.role),
       );
       return list.map((m) => {
         if (include?.user) {
@@ -230,7 +299,7 @@ const mockPrisma: any = {
             user: user ? projectFields(user, include.user.select) : null,
           };
         }
-        return { ...m };
+        return projectFields(m, select);
       });
     }),
     count: vi.fn(async ({ where }: any) => {
@@ -1147,5 +1216,105 @@ describe("Dev-Hub Backend API & Security", () => {
       .set("Authorization", `Bearer ${ghostToken}`);
     expect(orgList.status).toBe(200);
     expect(orgList.body).toEqual([]);
+  });
+
+  it("supports user profile, password change, search, cross-org privacy, and safe account deletion", async () => {
+    const alice = await registerAndLogin("u_alice", "u_alice@example.com");
+    const bob = await registerAndLogin("u_bob", "u_bob@example.com");
+
+    // Get current user (no password hash)
+    const meRes = await request(app)
+      .get("/user/api/v1/me")
+      .set("Authorization", `Bearer ${alice.token}`);
+    expect(meRes.status).toBe(200);
+    expect(meRes.body.username).toBe("u_alice");
+    expect(meRes.body.password).toBeUndefined();
+
+    // Update profile
+    const updateRes = await request(app)
+      .patch("/user/api/v1/me")
+      .set("Authorization", `Bearer ${alice.token}`)
+      .send({
+        fullname: "Alice Cooper",
+        role: "FULLSTACK_DEVELOPER",
+      });
+    expect(updateRes.status).toBe(200);
+    expect(updateRes.body.fullname).toBe("Alice Cooper");
+    expect(updateRes.body.role).toBe("FULLSTACK_DEVELOPER");
+
+    // Reject duplicate username on update
+    const dupUsername = await request(app)
+      .patch("/user/api/v1/me")
+      .set("Authorization", `Bearer ${alice.token}`)
+      .send({ username: "u_bob" });
+    expect(dupUsername.status).toBe(409);
+
+    // Search users (rejects < 2 chars, finds matches without password)
+    const shortSearch = await request(app)
+      .get("/user/api/v1/search?q=a")
+      .set("Authorization", `Bearer ${alice.token}`);
+    expect(shortSearch.status).toBe(400);
+
+    const searchRes = await request(app)
+      .get("/user/api/v1/search?q=u_bob")
+      .set("Authorization", `Bearer ${alice.token}`);
+    expect(searchRes.status).toBe(200);
+    expect(searchRes.body).toHaveLength(1);
+    expect(searchRes.body[0].password).toBeUndefined();
+
+    // Cannot view unrelated user profile by ID before sharing an org
+    const blockedProfile = await request(app)
+      .get(`/user/api/v1/${bob.user.id}`)
+      .set("Authorization", `Bearer ${alice.token}`);
+    expect(blockedProfile.status).toBe(403);
+
+    // Create org and add bob -> now alice can view bob's profile, and cannot delete account while sole owner
+    const orgRes = await request(app)
+      .post("/organization/api/v1")
+      .set("Authorization", `Bearer ${alice.token}`)
+      .send({ name: "User Org" });
+    const orgId = orgRes.body.id;
+
+    await request(app)
+      .post(`/organization/api/v1/${orgId}/members`)
+      .set("Authorization", `Bearer ${alice.token}`)
+      .send({ userId: bob.user.id, role: "MEMBER" });
+
+    const allowedProfile = await request(app)
+      .get(`/user/api/v1/${bob.user.id}`)
+      .set("Authorization", `Bearer ${alice.token}`);
+    expect(allowedProfile.status).toBe(200);
+    expect(allowedProfile.body.password).toBeUndefined();
+
+    // Change password
+    const wrongPassChange = await request(app)
+      .patch("/user/api/v1/me/password")
+      .set("Authorization", `Bearer ${alice.token}`)
+      .send({ currentPassword: "wrong", newPassword: "NewPassword123!" });
+    expect(wrongPassChange.status).toBe(400);
+
+    const changePass = await request(app)
+      .patch("/user/api/v1/me/password")
+      .set("Authorization", `Bearer ${alice.token}`)
+      .send({
+        currentPassword: "Password123!",
+        newPassword: "NewPassword123!",
+      });
+    expect(changePass.status).toBe(200);
+
+    // Cannot delete account while sole owner of org
+    const blockedDelete = await request(app)
+      .delete("/user/api/v1/me")
+      .set("Authorization", `Bearer ${alice.token}`)
+      .send({ password: "NewPassword123!" });
+    expect(blockedDelete.status).toBe(400);
+
+    // Bob (not sole owner) can delete own account with valid password
+    const bobDelete = await request(app)
+      .delete("/user/api/v1/me")
+      .set("Authorization", `Bearer ${bob.token}`)
+      .send({ password: "Password123!" });
+    expect(bobDelete.status).toBe(200);
+    expect(bobDelete.headers["set-cookie"][0]).toContain("Path=/auth/api/v1");
   });
 });

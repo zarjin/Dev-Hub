@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Outlet } from "react-router-dom";
+import { DevHubLogo } from "@/components/shared/DevHubLogo";
 import {
   Dialog,
   DialogContent,
@@ -23,11 +24,8 @@ export function AppLayout() {
       <Dialog open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
         <DialogContent className="top-0 left-0 h-full max-w-[260px] translate-x-0 translate-y-0 rounded-none border-r p-0">
           <DialogHeader className="border-b border-border px-4 py-3.5">
-            <DialogTitle className="flex items-center gap-2 text-base">
-              <span className="flex h-7 w-7 items-center justify-center rounded-md bg-primary text-xs font-bold text-primary-foreground">
-                DH
-              </span>
-              Dev Hub
+            <DialogTitle className="flex items-center text-base">
+              <DevHubLogo size="sm" />
             </DialogTitle>
             <DialogDescription className="sr-only">
               Mobile workspace navigation

@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { NavLink } from "react-router-dom";
 import { useAppDispatch, useAppSelector } from "@/app/hooks";
+import { DevHubLogo } from "@/components/shared/DevHubLogo";
 import { Button } from "@/components/ui/button";
 import {
   Tooltip,
@@ -138,12 +139,10 @@ export function AppSidebar() {
         {!collapsed && (
           <NavLink
             to="/dashboard"
-            className="flex items-center gap-2 font-semibold tracking-tight text-foreground"
+            aria-label="Dev Hub Dashboard"
+            className="flex items-center"
           >
-            <span className="flex h-7 w-7 items-center justify-center rounded-md bg-primary text-xs font-bold text-primary-foreground">
-              DH
-            </span>
-            <span>Dev Hub</span>
+            <DevHubLogo size="sm" />
           </NavLink>
         )}
         <Button

@@ -78,11 +78,16 @@ Discovered verbatim in `backend/prisma/schema.prisma`:
 | Get Invitation | `/invitation/api/v1/:id` | GET | Bearer JWT | Recipient email or Org `OWNER`/`ADMIN` | Available |
 | Accept Invitation | `/invitation/api/v1/:id/accept` | POST | Bearer JWT | Recipient matching invitation email | Available |
 | Revoke Invitation | `/invitation/api/v1/:id/revoke` | PATCH / DELETE (`/:id`) | Bearer JWT | Org `OWNER` or `ADMIN` | Available |
-| User Profile Edit / Password Change / Avatar Upload | N/A | N/A | N/A | N/A | **Unsupported** |
+| Get Current User Profile | `/user/api/v1/me` | GET | Bearer JWT | Authenticated user | Available |
+| Update Profile | `/user/api/v1/me` | PATCH / PUT | Bearer JWT | Authenticated user | Available |
+| Change Password | `/user/api/v1/me/password` | PATCH | Bearer JWT | Authenticated user (requires `currentPassword`) | Available |
+| Delete Account | `/user/api/v1/me` | DELETE | Bearer JWT | Authenticated user (password required; sole org `OWNER` blocked) | Available |
+| Search Users | `/user/api/v1/search?q=` | GET | Bearer JWT | Authenticated user (`q` min 2 chars, max 10 results) | Available |
+| Get User by ID | `/user/api/v1/:id` | GET | Bearer JWT | Self or shared organization member | Available |
+| Profile Avatar Upload | N/A | N/A | N/A | N/A | **Unsupported** |
 | Server-Side Notifications | N/A | N/A | N/A | N/A | **Unsupported** |
 | Activity / Audit Log | N/A | N/A | N/A | N/A | **Unsupported** |
 | Recipient Invitation Decline | N/A | N/A | N/A | N/A | **Unsupported** |
-| Global User Lookup / Search | N/A | N/A | N/A | N/A | **Unsupported** |
 
 ---
 
@@ -142,6 +147,31 @@ Every endpoint that returns user objects omits `password` and returns:
 - **Responses**:
   - `200`: `{ authenticated: true, user: { id: string, email: string, role: UserRole } }`
   - `401`: Unauthorized
+
+---
+
+### 4.2.1 User Endpoints (`/user/api/v1`)
+
+All routes require `Authorization: Bearer <accessToken>`.
+
+- **`GET /user/api/v1/me`**
+  - `200`: `SafeUser` for the authenticated user.
+- **`PATCH /user/api/v1/me` & `PUT /user/api/v1/me`**
+  - Body: `{ fullname?: string | null (max 100), username?: string (2..50), email?: string (email), role?: UserRole }` (at least one field).
+  - `200`: Updated `SafeUser`, `409` if email or username is already taken.
+- **`PATCH /user/api/v1/me/password`**
+  - Body: `{ currentPassword: string, newPassword: string (8..128) }`
+  - `200`: `{ message: "Password updated successfully" }`, `400` if current password is wrong or unchanged.
+- **`DELETE /user/api/v1/me`**
+  - Body: `{ password: string }`
+  - Blocks deletion (`400`) if user is the sole `OWNER` of any organization; otherwise deletes account and clears `refreshToken` cookie.
+  - `200`: `{ message: "Account deleted successfully" }`
+- **`GET /user/api/v1/search?q=<query>`**
+  - Query: `q` (`2..100` chars). Searches `username`, `email`, and `fullname` case-insensitively (`take: 10`).
+  - `200`: `Array<{ id, fullname, username, email, role }>`
+- **`GET /user/api/v1/:id`**
+  - Requires self or at least one shared organization (`403` otherwise).
+  - `200`: `SafeUser`
 
 ---
 

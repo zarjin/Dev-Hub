@@ -17,12 +17,15 @@ import type {
   Team,
   TeamMember,
   TeamRole,
+  UserRole,
+  UserSearchResult,
 } from "@/types/api.types";
 
 export const devHubApi = createApi({
   reducerPath: "devHubApi",
   baseQuery: axiosBaseQuery(),
   tagTypes: [
+    "CurrentUser",
     "Organization",
     "OrgMembers",
     "Team",
@@ -68,6 +71,61 @@ export const devHubApi = createApi({
         url: "/auth/api/v1/check-auth",
         method: "GET",
       }),
+    }),
+
+    // Users
+    getCurrentUser: builder.query<SafeUser, void>({
+      query: () => ({ url: "/user/api/v1/me" }),
+      providesTags: ["CurrentUser"],
+    }),
+    updateCurrentUser: builder.mutation<
+      SafeUser,
+      {
+        fullname?: string | null;
+        username?: string;
+        email?: string;
+        role?: UserRole;
+      }
+    >({
+      query: (data) => ({
+        url: "/user/api/v1/me",
+        method: "PATCH",
+        data,
+      }),
+      invalidatesTags: [
+        "CurrentUser",
+        { type: "Organization", id: "LIST" },
+        { type: "Task", id: "LIST" },
+        { type: "MyTasks", id: "LIST" },
+      ],
+    }),
+    changePassword: builder.mutation<
+      { message: string },
+      { currentPassword: string; newPassword: string }
+    >({
+      query: (data) => ({
+        url: "/user/api/v1/me/password",
+        method: "PATCH",
+        data,
+      }),
+    }),
+    deleteCurrentUser: builder.mutation<{ message: string }, { password: string }>(
+      {
+        query: (data) => ({
+          url: "/user/api/v1/me",
+          method: "DELETE",
+          data,
+        }),
+      },
+    ),
+    searchUsers: builder.query<UserSearchResult[], string>({
+      query: (q) => ({
+        url: "/user/api/v1/search",
+        params: { q },
+      }),
+    }),
+    getUserById: builder.query<SafeUser, string>({
+      query: (id) => ({ url: `/user/api/v1/${id}` }),
     }),
 
     // Organizations
@@ -492,6 +550,13 @@ export const {
   useLogoutMutation,
   useLazyRefreshTokenQuery,
   useLazyCheckAuthQuery,
+  useGetCurrentUserQuery,
+  useLazyGetCurrentUserQuery,
+  useUpdateCurrentUserMutation,
+  useChangePasswordMutation,
+  useDeleteCurrentUserMutation,
+  useSearchUsersQuery,
+  useGetUserByIdQuery,
   useGetOrganizationsQuery,
   useGetOrganizationByIdQuery,
   useCreateOrganizationMutation,

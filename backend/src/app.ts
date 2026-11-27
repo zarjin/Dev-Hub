@@ -13,6 +13,7 @@ import organizationRouter from "./routes/organization.routes";
 import teamRouter from "./routes/team.routes";
 import taskRouter from "./routes/task.routes";
 import invitationRouter from "./routes/invitation.routes";
+import userRouter from "./routes/user.routes";
 
 dotenv.config();
 
@@ -84,6 +85,7 @@ app.use("/organization/api/v1", organizationRouter);
 app.use("/team/api/v1", teamRouter);
 app.use("/task/api/v1", taskRouter);
 app.use("/invitation/api/v1", invitationRouter);
+app.use("/user/api/v1", userRouter);
 
 // 404 Handler
 app.use((_req, res) => {

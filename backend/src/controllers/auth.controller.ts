@@ -5,6 +5,7 @@ import { hashPassword, verifyPassword } from "../utils/argon";
 import {
   generateAccessToken,
   generateRefreshToken,
+  getRefreshCookieOptions,
   type TokenPayload,
   verifyRefreshToken,
 } from "../utils/jwt";
@@ -14,13 +15,6 @@ import {
   handleControllerError,
   safeUserSelect,
 } from "../utils/permissions";
-
-const getRefreshCookieOptions = () => ({
-  httpOnly: true,
-  secure: process.env.NODE_ENV === "production",
-  sameSite: "lax" as const,
-  path: "/auth/api/v1",
-});
 
 export const userRegister = async (req: Request, res: Response) => {
   try {

@@ -2,9 +2,11 @@ import { useEffect, useMemo, useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
   ArrowLeft,
+  Check,
   LogOut,
   MailPlus,
   Plus,
+  Search,
   Trash2,
   UserPlus,
   Users,
@@ -75,6 +77,7 @@ import {
   useGetTeamsByOrganizationQuery,
   useRemoveOrganizationMemberMutation,
   useRevokeInvitationMutation,
+  useSearchUsersQuery,
   useUpdateOrganizationMutation,
 } from "@/services/endpoints/devHubApi";
 import type { OrganizationMember } from "@/types/api.types";
@@ -90,6 +93,8 @@ export function OrganizationDetailPage() {
   );
 
   const [addMemberOpen, setAddMemberOpen] = useState(false);
+  const [userSearchText, setUserSearchText] = useState("");
+  const [debouncedUserSearch, setDebouncedUserSearch] = useState("");
   const [inviteOpen, setInviteOpen] = useState(false);
   const [createTeamOpen, setCreateTeamOpen] = useState(false);
   const [deleteOrgOpen, setDeleteOrgOpen] = useState(false);
@@ -101,6 +106,17 @@ export function OrganizationDetailPage() {
   const orgQuery = useGetOrganizationByIdQuery(id, { skip: !id });
   const membersQuery = useGetOrganizationMembersQuery(id, { skip: !id });
   const teamsQuery = useGetTeamsByOrganizationQuery(id, { skip: !id });
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedUserSearch(userSearchText.trim());
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [userSearchText]);
+
+  const userSearchQuery = useSearchUsersQuery(debouncedUserSearch, {
+    skip: !addMemberOpen || debouncedUserSearch.length < 2,
+  });
 
   const myMembership = useMemo(
     () => membersQuery.data?.find((m) => m.userId === user?.id) ?? null,
@@ -211,6 +227,8 @@ export function OrganizationDetailPage() {
       }).unwrap();
       toast.success("Member added to organization");
       addMemberForm.reset({ userId: "", role: "MEMBER" });
+      setUserSearchText("");
+      setDebouncedUserSearch("");
       setAddMemberOpen(false);
     } catch (err) {
       toast.error(normalizeApiError(err).message);
@@ -420,7 +438,7 @@ export function OrganizationDetailPage() {
                     onClick={() => setAddMemberOpen(true)}
                   >
                     <UserPlus className="h-4 w-4" />
-                    Add by User ID
+                    Add Member
                   </Button>
                   <Button size="sm" onClick={() => setInviteOpen(true)}>
                     <MailPlus className="h-4 w-4" />
@@ -665,15 +683,23 @@ export function OrganizationDetailPage() {
         </TabsContent>
       </Tabs>
 
-      {/* Add Member by User ID */}
-      <Dialog open={addMemberOpen} onOpenChange={setAddMemberOpen}>
+      {/* Add Member via User Search or ID */}
+      <Dialog
+        open={addMemberOpen}
+        onOpenChange={(open) => {
+          setAddMemberOpen(open);
+          if (!open) {
+            setUserSearchText("");
+            setDebouncedUserSearch("");
+          }
+        }}
+      >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Add Member by User ID</DialogTitle>
+            <DialogTitle>Add Organization Member</DialogTitle>
             <DialogDescription>
-              The backend has no global user search endpoint, so direct member
-              addition requires the user&apos;s ID. Prefer email invitations for
-              most users.
+              Search for an existing user by name, username, or email, or paste
+              their user ID directly.
             </DialogDescription>
           </DialogHeader>
           <form
@@ -681,10 +707,71 @@ export function OrganizationDetailPage() {
             className="space-y-4"
           >
             <div className="space-y-1.5">
-              <Label htmlFor="member-user-id">User ID</Label>
+              <Label htmlFor="search-user-input">Search Users</Label>
+              <div className="relative">
+                <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  id="search-user-input"
+                  value={userSearchText}
+                  onChange={(e) => setUserSearchText(e.target.value)}
+                  placeholder="Type at least 2 characters..."
+                  className="pl-9"
+                />
+              </div>
+              {debouncedUserSearch.length >= 2 && (
+                <div className="max-h-40 overflow-y-auto rounded-md border border-border bg-background p-1">
+                  {userSearchQuery.isFetching ? (
+                    <p className="px-2 py-2 text-xs text-muted-foreground">
+                      Searching users...
+                    </p>
+                  ) : (userSearchQuery.data ?? []).filter(
+                      (u) => !members.some((m) => m.userId === u.id),
+                    ).length === 0 ? (
+                    <p className="px-2 py-2 text-xs text-muted-foreground">
+                      No matching non-member users found.
+                    </p>
+                  ) : (
+                    (userSearchQuery.data ?? [])
+                      .filter((u) => !members.some((m) => m.userId === u.id))
+                      .map((candidate) => {
+                        const isSelected =
+                          addMemberForm.watch("userId") === candidate.id;
+                        return (
+                          <button
+                            key={candidate.id}
+                            type="button"
+                            onClick={() =>
+                              addMemberForm.setValue("userId", candidate.id, {
+                                shouldValidate: true,
+                              })
+                            }
+                            className="flex w-full items-center justify-between rounded-sm px-2 py-1.5 text-left text-xs transition-colors hover:bg-secondary"
+                          >
+                            <span className="min-w-0">
+                              <span className="block truncate font-medium text-foreground">
+                                {candidate.fullname || candidate.username} (@
+                                {candidate.username})
+                              </span>
+                              <span className="block truncate text-muted-foreground">
+                                {candidate.email}
+                              </span>
+                            </span>
+                            {isSelected && (
+                              <Check className="h-4 w-4 shrink-0 text-primary" />
+                            )}
+                          </button>
+                        );
+                      })
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="member-user-id">Selected User ID</Label>
               <Input
                 id="member-user-id"
-                placeholder="clx..."
+                placeholder="Select from search above or enter user ID"
                 {...addMemberForm.register("userId")}
               />
               {addMemberForm.formState.errors.userId && (
