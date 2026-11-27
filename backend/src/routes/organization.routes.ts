@@ -1,5 +1,12 @@
 import { Router } from "express";
 import { authorize } from "../middlewares/authorization.middleware";
+import { validate } from "../middlewares/validate.middleware";
+import {
+  addOrganizationMemberSchema,
+  createOrganizationSchema,
+  removeOrganizationMemberSchema,
+  updateOrganizationSchema,
+} from "../schemas/organization.schema";
 import {
   createOrganization,
   getOrganizationById,
@@ -15,25 +22,38 @@ import {
 
 const organizationRouter = Router();
 
-organizationRouter.post("/", authorize as any, createOrganization);
-organizationRouter.get("/", authorize as any, getOrganizations);
-organizationRouter.get("/:id", authorize as any, getOrganizationById);
-organizationRouter.put("/:id", authorize as any, updateOrganization);
-organizationRouter.delete("/:id", authorize as any, deleteOrganization);
+organizationRouter.post(
+  "/",
+  authorize,
+  validate(createOrganizationSchema),
+  createOrganization,
+);
+organizationRouter.get("/", authorize, getOrganizations);
+organizationRouter.get("/:id", authorize, getOrganizationById);
+organizationRouter.put(
+  "/:id",
+  authorize,
+  validate(updateOrganizationSchema),
+  updateOrganization,
+);
+organizationRouter.delete("/:id", authorize, deleteOrganization);
 organizationRouter.post(
   "/:id/members",
-  authorize as any,
-  addMemberToOrganization as any,
+  authorize,
+  validate(addOrganizationMemberSchema),
+  addMemberToOrganization,
 );
-organizationRouter.get(
-  "/:id/members",
-  authorize as any,
-  getMembersOfOrganization as any,
-);
+organizationRouter.get("/:id/members", authorize, getMembersOfOrganization);
 organizationRouter.delete(
   "/:id/members",
-  authorize as any,
-  removeMemberFromOrganization as any,
+  authorize,
+  validate(removeOrganizationMemberSchema),
+  removeMemberFromOrganization,
+);
+organizationRouter.delete(
+  "/:id/members/:userId",
+  authorize,
+  removeMemberFromOrganization,
 );
 
 export default organizationRouter;

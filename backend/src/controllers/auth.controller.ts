@@ -1,17 +1,30 @@
 import type { Request, Response } from "express";
 import { StatusCodes, getReasonPhrase } from "http-status-codes";
+import JWT from "jsonwebtoken";
 import { hashPassword, verifyPassword } from "../utils/argon";
 import {
   generateAccessToken,
   generateRefreshToken,
-  TokenPayload,
+  type TokenPayload,
   verifyRefreshToken,
 } from "../utils/jwt";
 import { prisma } from "../config/db";
+import {
+  getAuthUser,
+  handleControllerError,
+  safeUserSelect,
+} from "../utils/permissions";
+
+const getRefreshCookieOptions = () => ({
+  httpOnly: true,
+  secure: process.env.NODE_ENV === "production",
+  sameSite: "lax" as const,
+  path: "/auth/api/v1",
+});
 
 export const userRegister = async (req: Request, res: Response) => {
   try {
-    const { username, email, password } = req.body;
+    const { fullname, username, email, password } = req.body;
 
     if (!username || !email || !password) {
       return res
@@ -19,42 +32,41 @@ export const userRegister = async (req: Request, res: Response) => {
         .json({ message: getReasonPhrase(StatusCodes.BAD_REQUEST) });
     }
 
-    const existingUser = await prisma.user.findUnique({
+    const normalizedEmail = String(email).trim().toLowerCase();
+    const normalizedUsername = String(username).trim();
+
+    const existingUser = await prisma.user.findFirst({
       where: {
-        email,
+        OR: [{ email: normalizedEmail }, { username: normalizedUsername }],
       },
+      select: { id: true },
     });
 
     if (existingUser) {
       return res
-        .status(StatusCodes.UNPROCESSABLE_ENTITY)
-        .json({ message: getReasonPhrase(StatusCodes.UNPROCESSABLE_ENTITY) });
+        .status(StatusCodes.CONFLICT)
+        .json({ message: "User with this email or username already exists" });
     }
 
     const hash = await hashPassword(password);
 
     const user = await prisma.user.create({
       data: {
-        username,
-        email,
+        ...(fullname !== undefined ? { fullname } : {}),
+        username: normalizedUsername,
+        email: normalizedEmail,
         password: hash,
       },
-      select: {
-        id: true,
-        username: true,
-        email: true,
-        role: true,
-        createdAt: true,
-        updatedAt: true,
-      },
+      select: safeUserSelect,
     });
 
     return res.status(StatusCodes.CREATED).json(user);
   } catch (error) {
-    console.error(error);
-    return res
-      .status(StatusCodes.INTERNAL_SERVER_ERROR)
-      .json({ message: getReasonPhrase(StatusCodes.INTERNAL_SERVER_ERROR) });
+    return handleControllerError(
+      res,
+      error,
+      "User with this email or username already exists",
+    );
   }
 };
 
@@ -67,24 +79,31 @@ export const userLogin = async (req: Request, res: Response) => {
         .status(StatusCodes.BAD_REQUEST)
         .json({ message: getReasonPhrase(StatusCodes.BAD_REQUEST) });
     }
+
+    const normalizedEmail = String(email).trim().toLowerCase();
+
     const existingUser = await prisma.user.findUnique({
       where: {
-        email,
+        email: normalizedEmail,
+      },
+      select: {
+        ...safeUserSelect,
+        password: true,
       },
     });
 
     if (!existingUser) {
       return res
-        .status(StatusCodes.NOT_FOUND)
-        .json({ message: getReasonPhrase(StatusCodes.NOT_FOUND) });
+        .status(StatusCodes.UNAUTHORIZED)
+        .json({ message: "Invalid email or password" });
     }
 
-    const verify = await verifyPassword(existingUser.password, password);
+    const isPasswordValid = await verifyPassword(existingUser.password, password);
 
-    if (!verify) {
+    if (!isPasswordValid) {
       return res
-        .status(StatusCodes.BAD_REQUEST)
-        .json({ message: getReasonPhrase(StatusCodes.BAD_REQUEST) });
+        .status(StatusCodes.UNAUTHORIZED)
+        .json({ message: "Invalid email or password" });
     }
 
     const payload: TokenPayload = {
@@ -97,73 +116,77 @@ export const userLogin = async (req: Request, res: Response) => {
     const refreshToken = generateRefreshToken(payload);
 
     res.cookie("refreshToken", refreshToken, {
-      httpOnly: true,
-      secure: false,
-      sameSite: "lax",
+      ...getRefreshCookieOptions(),
       maxAge: 7 * 24 * 60 * 60 * 1000,
-      path: "/auth/api/v1",
     });
 
-    return res.status(StatusCodes.OK).json({ user: existingUser, accessToken });
+    const { password: _password, ...safeUser } = existingUser;
+    return res.status(StatusCodes.OK).json({ user: safeUser, accessToken });
   } catch (error) {
-    console.error(error);
-    return res
-      .status(StatusCodes.INTERNAL_SERVER_ERROR)
-      .json({ message: getReasonPhrase(StatusCodes.INTERNAL_SERVER_ERROR) });
+    return handleControllerError(res, error);
   }
 };
 
-export const userLogout = async (req: Request, res: Response) => {
+export const userLogout = async (_req: Request, res: Response) => {
   try {
-    res.clearCookie("refreshToken", {
-      path: "/api/v1/auth",
-    });
+    res.clearCookie("refreshToken", getRefreshCookieOptions());
     return res
       .status(StatusCodes.OK)
       .json({ message: "Logged out successfully" });
   } catch (error) {
-    console.error(error);
-    return res
-      .status(StatusCodes.INTERNAL_SERVER_ERROR)
-      .json({ message: getReasonPhrase(StatusCodes.INTERNAL_SERVER_ERROR) });
+    return handleControllerError(res, error);
   }
 };
 
 export const generateNewAccessToken = async (req: Request, res: Response) => {
   try {
-    const refreshToken = req.cookies.refreshToken;
-    if (!refreshToken) {
+    const refreshToken = req.cookies?.refreshToken;
+    if (!refreshToken || typeof refreshToken !== "string") {
       return res
         .status(StatusCodes.UNAUTHORIZED)
         .json({ message: getReasonPhrase(StatusCodes.UNAUTHORIZED) });
     }
-    const decoded = verifyRefreshToken(refreshToken) as TokenPayload;
 
-    const accessToken = generateAccessToken(decoded);
+    const decoded = verifyRefreshToken(refreshToken);
+
+    const user = await prisma.user.findUnique({
+      where: { id: decoded.id },
+      select: { id: true, email: true, role: true },
+    });
+
+    if (!user) {
+      return res
+        .status(StatusCodes.UNAUTHORIZED)
+        .json({ message: getReasonPhrase(StatusCodes.UNAUTHORIZED) });
+    }
+
+    const accessToken = generateAccessToken({
+      id: user.id,
+      email: user.email,
+      role: user.role,
+    });
     return res.status(StatusCodes.OK).json({ accessToken });
   } catch (error) {
-    console.error(error);
-    return res
-      .status(StatusCodes.INTERNAL_SERVER_ERROR)
-      .json({ message: getReasonPhrase(StatusCodes.INTERNAL_SERVER_ERROR) });
+    if (
+      error instanceof JWT.JsonWebTokenError ||
+      error instanceof JWT.TokenExpiredError ||
+      error instanceof JWT.NotBeforeError
+    ) {
+      return res
+        .status(StatusCodes.UNAUTHORIZED)
+        .json({ message: getReasonPhrase(StatusCodes.UNAUTHORIZED) });
+    }
+
+    return handleControllerError(res, error);
   }
 };
 
 export const checkAuthStatus = (req: Request, res: Response) => {
-  try {
-    const HEADER_AUTHORIZATION = req.headers.authorization;
-    const token = HEADER_AUTHORIZATION?.split(" ")[1];
-    if (!token) {
-      return res
-
-        .status(StatusCodes.UNAUTHORIZED)
-        .json({ message: getReasonPhrase(StatusCodes.UNAUTHORIZED) });
-    }
-    return res.status(StatusCodes.OK).json({ authenticated: true });
-  } catch (error) {
-    console.error(error);
+  const user = getAuthUser(req);
+  if (!user) {
     return res
-      .status(StatusCodes.INTERNAL_SERVER_ERROR)
-      .json({ message: getReasonPhrase(StatusCodes.INTERNAL_SERVER_ERROR) });
+      .status(StatusCodes.UNAUTHORIZED)
+      .json({ message: getReasonPhrase(StatusCodes.UNAUTHORIZED) });
   }
+  return res.status(StatusCodes.OK).json({ authenticated: true, user });
 };

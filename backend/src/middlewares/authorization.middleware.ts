@@ -1,20 +1,34 @@
 import type { Request, Response, NextFunction } from "express";
 import { StatusCodes, getReasonPhrase } from "http-status-codes";
-import { verifyAccessToken } from "../utils/jwt";
-import { TokenPayload } from "../utils/jwt";
+import JWT from "jsonwebtoken";
+import { verifyAccessToken, type TokenPayload } from "../utils/jwt";
+
+declare global {
+  namespace Express {
+    interface Request {
+      user?: TokenPayload;
+    }
+  }
+}
 
 export interface AuthenticatedRequest extends Request {
   user: TokenPayload;
 }
 
 export const authorize = (
-  req: AuthenticatedRequest,
+  req: Request,
   res: Response,
   next: NextFunction,
 ) => {
   try {
     const authHeader = req.headers.authorization;
-    const token = authHeader && authHeader.split(" ")[1];
+    if (!authHeader || !authHeader.startsWith("Bearer ")) {
+      return res
+        .status(StatusCodes.UNAUTHORIZED)
+        .json({ message: getReasonPhrase(StatusCodes.UNAUTHORIZED) });
+    }
+
+    const token = authHeader.slice(7).trim();
     if (!token) {
       return res
         .status(StatusCodes.UNAUTHORIZED)
@@ -22,17 +36,22 @@ export const authorize = (
     }
 
     const decodedToken = verifyAccessToken(token);
-    if (!decodedToken) {
-      return res
-        .status(StatusCodes.FORBIDDEN)
-        .json({ message: getReasonPhrase(StatusCodes.FORBIDDEN) });
-    }
-    req.user = decodedToken as TokenPayload;
+    req.user = decodedToken;
     next();
   } catch (error) {
+    if (
+      error instanceof JWT.JsonWebTokenError ||
+      error instanceof JWT.TokenExpiredError ||
+      error instanceof JWT.NotBeforeError
+    ) {
+      return res
+        .status(StatusCodes.UNAUTHORIZED)
+        .json({ message: getReasonPhrase(StatusCodes.UNAUTHORIZED) });
+    }
+
     console.error(error);
     return res
       .status(StatusCodes.INTERNAL_SERVER_ERROR)
-      .json({ message: getReasonPhrase(status) });
+      .json({ message: getReasonPhrase(StatusCodes.INTERNAL_SERVER_ERROR) });
   }
 };

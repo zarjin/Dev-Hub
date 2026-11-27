@@ -1,5 +1,12 @@
 import { Router } from "express";
 import { authorize } from "../middlewares/authorization.middleware";
+import { validate } from "../middlewares/validate.middleware";
+import {
+  addTeamMemberSchema,
+  createTeamSchema,
+  removeTeamMemberSchema,
+  updateTeamSchema,
+} from "../schemas/team.schema";
 import {
   createTeam,
   getTeamsByOrganizationId,
@@ -7,23 +14,40 @@ import {
   updateTeam,
   deleteTeam,
   getAllTeams,
+  getTeamMembers,
   addUserToTeam,
   removeUserFromTeam,
 } from "../controllers/team.controller";
 
 const teamRouter = Router();
 
-teamRouter.post("/organization/:id", authorize as any, createTeam);
+teamRouter.post(
+  "/organization/:id",
+  authorize,
+  validate(createTeamSchema),
+  createTeam,
+);
 teamRouter.get(
   "/organization/:organizationId",
-  authorize as any,
+  authorize,
   getTeamsByOrganizationId,
 );
-teamRouter.get("/", authorize as any, getAllTeams);
-teamRouter.post("/members", authorize as any, addUserToTeam as any);
-teamRouter.delete("/members", authorize as any, removeUserFromTeam as any);
-teamRouter.get("/:id", authorize as any, getTeamById);
-teamRouter.put("/:id", authorize as any, updateTeam);
-teamRouter.delete("/:id", authorize as any, deleteTeam);
+teamRouter.get("/", authorize, getAllTeams);
+teamRouter.post(
+  "/members",
+  authorize,
+  validate(addTeamMemberSchema),
+  addUserToTeam,
+);
+teamRouter.delete(
+  "/members",
+  authorize,
+  validate(removeTeamMemberSchema),
+  removeUserFromTeam,
+);
+teamRouter.get("/:id/members", authorize, getTeamMembers);
+teamRouter.get("/:id", authorize, getTeamById);
+teamRouter.put("/:id", authorize, validate(updateTeamSchema), updateTeam);
+teamRouter.delete("/:id", authorize, deleteTeam);
 
 export default teamRouter;

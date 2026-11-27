@@ -1,90 +1,139 @@
 import type { Request, Response } from "express";
-import { prisma } from "../config/db";
 import { StatusCodes, getReasonPhrase } from "http-status-codes";
+import { prisma } from "../config/db";
+import {
+  getAuthUser,
+  getSingleParam,
+  handleControllerError,
+  requireOrganizationRole,
+} from "../utils/permissions";
 
 export const createOrganization = async (req: Request, res: Response) => {
   try {
+    const user = getAuthUser(req);
+    if (!user) {
+      return res
+        .status(StatusCodes.UNAUTHORIZED)
+        .json({ error: getReasonPhrase(StatusCodes.UNAUTHORIZED) });
+    }
+
     const { name, description } = req.body;
-    const organization = await prisma.organization.create({
-      data: {
-        name,
-        description,
-      },
+
+    const organization = await prisma.$transaction(async (tx) => {
+      const createdOrg = await tx.organization.create({
+        data: {
+          name,
+          description,
+        },
+      });
+
+      await tx.organizationMember.create({
+        data: {
+          userId: user.id,
+          organizationId: createdOrg.id,
+          role: "OWNER",
+        },
+      });
+
+      return createdOrg;
     });
-    res.status(StatusCodes.CREATED).json(organization);
+
+    return res.status(StatusCodes.CREATED).json(organization);
   } catch (error) {
-    res
-      .status(StatusCodes.INTERNAL_SERVER_ERROR)
-      .json({ error: getReasonPhrase(StatusCodes.INTERNAL_SERVER_ERROR) });
+    return handleControllerError(res, error);
   }
 };
 
 export const getOrganizations = async (req: Request, res: Response) => {
   try {
-    const organizations = await prisma.organization.findMany();
-    res.status(StatusCodes.OK).json(organizations);
+    const user = getAuthUser(req);
+    if (!user) {
+      return res
+        .status(StatusCodes.UNAUTHORIZED)
+        .json({ error: getReasonPhrase(StatusCodes.UNAUTHORIZED) });
+    }
+
+    const organizations = await prisma.organization.findMany({
+      where: {
+        members: {
+          some: { userId: user.id },
+        },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+    return res.status(StatusCodes.OK).json(organizations);
   } catch (error) {
-    res
-      .status(StatusCodes.INTERNAL_SERVER_ERROR)
-      .json({ error: getReasonPhrase(StatusCodes.INTERNAL_SERVER_ERROR) });
+    return handleControllerError(res, error);
   }
 };
 
 export const getOrganizationById = async (req: Request, res: Response) => {
   try {
-    const { id } = req.params;
-    const organization = await prisma.organization.findUnique({
-      where: {
-        id: Array.isArray(id) ? id[0] : id,
-      },
-    });
-    if (!organization) {
-      res
-        .status(StatusCodes.NOT_FOUND)
-        .json({ error: getReasonPhrase(StatusCodes.NOT_FOUND) });
-      return;
+    const user = getAuthUser(req);
+    if (!user) {
+      return res
+        .status(StatusCodes.UNAUTHORIZED)
+        .json({ error: getReasonPhrase(StatusCodes.UNAUTHORIZED) });
     }
-    res.status(StatusCodes.OK).json(organization);
+
+    const id = getSingleParam(req.params.id);
+    const access = await requireOrganizationRole(res, user.id, id);
+    if (!access) return;
+
+    return res.status(StatusCodes.OK).json(access.organization);
   } catch (error) {
-    res
-      .status(StatusCodes.INTERNAL_SERVER_ERROR)
-      .json({ error: getReasonPhrase(StatusCodes.INTERNAL_SERVER_ERROR) });
+    return handleControllerError(res, error);
   }
 };
 
 export const updateOrganization = async (req: Request, res: Response) => {
   try {
-    const { id } = req.params;
+    const user = getAuthUser(req);
+    if (!user) {
+      return res
+        .status(StatusCodes.UNAUTHORIZED)
+        .json({ error: getReasonPhrase(StatusCodes.UNAUTHORIZED) });
+    }
+
+    const id = getSingleParam(req.params.id);
+    const access = await requireOrganizationRole(res, user.id, id, [
+      "OWNER",
+      "ADMIN",
+    ]);
+    if (!access) return;
+
     const { name, description } = req.body;
     const organization = await prisma.organization.update({
-      where: {
-        id: Array.isArray(id) ? id[0] : id,
-      },
+      where: { id },
       data: {
-        name,
-        description,
+        ...(name !== undefined ? { name } : {}),
+        ...(description !== undefined ? { description } : {}),
       },
     });
-    res.status(StatusCodes.OK).json(organization);
+    return res.status(StatusCodes.OK).json(organization);
   } catch (error) {
-    res
-      .status(StatusCodes.INTERNAL_SERVER_ERROR)
-      .json({ error: getReasonPhrase(StatusCodes.INTERNAL_SERVER_ERROR) });
+    return handleControllerError(res, error);
   }
 };
 
 export const deleteOrganization = async (req: Request, res: Response) => {
   try {
-    const { id } = req.params;
+    const user = getAuthUser(req);
+    if (!user) {
+      return res
+        .status(StatusCodes.UNAUTHORIZED)
+        .json({ error: getReasonPhrase(StatusCodes.UNAUTHORIZED) });
+    }
+
+    const id = getSingleParam(req.params.id);
+    const access = await requireOrganizationRole(res, user.id, id, ["OWNER"]);
+    if (!access) return;
+
     await prisma.organization.delete({
-      where: {
-        id: Array.isArray(id) ? id[0] : id,
-      },
+      where: { id },
     });
-    res.status(StatusCodes.NO_CONTENT).send();
+    return res.status(StatusCodes.NO_CONTENT).send();
   } catch (error) {
-    res
-      .status(StatusCodes.INTERNAL_SERVER_ERROR)
-      .json({ error: getReasonPhrase(StatusCodes.INTERNAL_SERVER_ERROR) });
+    return handleControllerError(res, error);
   }
 };

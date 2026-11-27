@@ -1,4 +1,5 @@
 import express from "express";
+import rateLimit from "express-rate-limit";
 import {
   userRegister,
   userLogin,
@@ -12,10 +13,21 @@ import { authorize } from "../middlewares/authorization.middleware";
 
 const authRoute = express.Router();
 
-authRoute.post("/register", validate(registerSchema), userRegister);
-authRoute.post("/login", validate(loginSchema), userLogin);
-authRoute.post("/logout", authorize as any, userLogout);
-authRoute.get("/refresh-token", generateNewAccessToken);
-authRoute.get("/check-auth", authorize as any, checkAuthStatus);
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 30,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: "Too many authentication attempts. Please try again later.",
+  },
+});
+
+authRoute.post("/register", authLimiter, validate(registerSchema), userRegister);
+authRoute.post("/login", authLimiter, validate(loginSchema), userLogin);
+authRoute.post("/logout", authorize, userLogout);
+authRoute.get("/refresh-token", authLimiter, generateNewAccessToken);
+authRoute.get("/check-auth", authorize, checkAuthStatus);
 
 export default authRoute;

@@ -1,4 +1,4 @@
-import express from "express";
+import express, { type NextFunction, type Request, type Response } from "express";
 import cors from "cors";
 import helmet from "helmet";
 import morgan from "morgan";
@@ -6,10 +6,13 @@ import dotenv from "dotenv";
 import compression from "compression";
 import rateLimit from "express-rate-limit";
 import cookieParser from "cookie-parser";
+import { StatusCodes, getReasonPhrase } from "http-status-codes";
 
 import authRoute from "./routes/auth.routes";
 import organizationRouter from "./routes/organization.routes";
 import teamRouter from "./routes/team.routes";
+import taskRouter from "./routes/task.routes";
+import invitationRouter from "./routes/invitation.routes";
 
 dotenv.config();
 
@@ -21,9 +24,15 @@ if (process.env.NODE_ENV === "production") {
 }
 
 // CORS Configuration
+const allowedOrigins = process.env.FRONTEND_URL
+  ? process.env.FRONTEND_URL.split(",")
+      .map((origin) => origin.trim())
+      .filter(Boolean)
+  : [];
+
 app.use(
   cors({
-    origin: process.env.FRONTEND_URL,
+    origin: allowedOrigins.length > 0 ? allowedOrigins : false,
     credentials: true,
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allowedHeaders: ["Content-Type", "Authorization"],
@@ -37,8 +46,8 @@ app.use(helmet());
 app.use(morgan("dev"));
 
 // Body Parser
-app.use(express.json({ limit: "10mb" }));
-app.use(express.urlencoded({ extended: true }));
+app.use(express.json({ limit: "1mb" }));
+app.use(express.urlencoded({ extended: true, limit: "1mb" }));
 
 // Cookie Parser
 app.use(cookieParser());
@@ -68,17 +77,46 @@ app.get("/", (_req, res) => {
   });
 });
 
-// Auth Routes
+// Routes
 app.use("/auth/api/v1", authRoute);
 app.use("/organization/api/v1", organizationRouter);
 app.use("/team/api/v1", teamRouter);
+app.use("/task/api/v1", taskRouter);
+app.use("/invitation/api/v1", invitationRouter);
 
 // 404 Handler
 app.use((_req, res) => {
-  res.status(404).json({
+  res.status(StatusCodes.NOT_FOUND).json({
     success: false,
     message: "Route not found",
   });
 });
+
+// Error Handler
+app.use(
+  (
+    err: unknown,
+    _req: Request,
+    res: Response,
+    _next: NextFunction,
+  ) => {
+    if (
+      err instanceof SyntaxError &&
+      "status" in err &&
+      (err as { status?: number }).status === 400
+    ) {
+      return res.status(StatusCodes.BAD_REQUEST).json({
+        success: false,
+        message: "Invalid JSON payload",
+      });
+    }
+
+    console.error(err);
+    return res.status(StatusCodes.INTERNAL_SERVER_ERROR).json({
+      success: false,
+      message: getReasonPhrase(StatusCodes.INTERNAL_SERVER_ERROR),
+    });
+  },
+);
 
 export default app;
